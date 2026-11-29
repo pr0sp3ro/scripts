@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+
+set -uo pipefail
+
+help() {
+    cat <<'EOF'
+Usage: tmux-urls [pane]
+
+Lists the URLs in a tmux pane, scrollback included, newest first, and opens
+the ones picked in fzf in the default browser. Tab picks several.
+
+Meant for a tmux popup, see the M-g binding in tmux.conf. A popup is a pane
+of its own here, so the binding passes the id of the pane under it. Without
+an argument the script reads the active pane.
+
+A URL broken by a real line break, for example in a narrow table cell, is
+listed only up to the break.
+EOF
+}
+
+case "${1:-}" in
+    -h|--help) help; exit 0 ;;
+esac
+
+# Drops sentence punctuation after a URL, and closing parentheses the URL does
+# not open itself: "(https://example.com)" loses one, ".../Foo_(bar)" keeps it.
+trim_trailing() {
+    awk '
+        function count(text, char) { return gsub(char, "", text) }
+
+        {
+            while ($0 ~ /[.,;:!?*]$/ || ($0 ~ /\)$/ && count($0, "\\)") > count($0, "\\("))) {
+                $0 = substr($0, 1, length($0) - 1)
+            }
+            print
+        }
+    '
+}
+
+pane=${1:-$(tmux display-message -p '#{pane_id}')}
+
+# A URL ends at whitespace, quotes, angle or square brackets, backticks or a
+# table border. Square brackets are allowed only around an IPv6 host.
+pattern="https?://(\[[0-9A-Fa-f:.]+\])?[^][[:space:]<>\"'\`│]*"
+
+urls=$(
+    tmux capture-pane -p -J -S - -t "$pane" |
+        grep -oE "$pattern" |
+        trim_trailing |
+        grep -vxE 'https?://' |
+        tac |
+        awk '!seen[$0]++'
+)
+
+if [[ -z $urls ]]; then
+    tmux display-message "No URLs in this pane."
+    exit 0
+fi
+
+picked=$(fzf --multi --no-sort --reverse --prompt 'open> ' --header 'Enter opens, Tab picks several' <<<"$urls")
+
+[[ -n $picked ]] || exit 0
+
+# setsid keeps the browser alive after the popup closes.
+while read -r url; do
+    setsid -f xdg-open "$url" >/dev/null 2>&1
+done <<<"$picked"
