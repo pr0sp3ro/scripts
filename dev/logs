@@ -16,7 +16,7 @@ so symlinked log directories are included.
 
 Examples:
   logs
-  logs ~/src/workspaces/automatic/logs
+  logs ~/src/workspaces/example/logs
 EOF
 }
 

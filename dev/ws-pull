@@ -14,7 +14,7 @@ Sends a desktop notification for every failure and returns
 a nonzero exit code if any repository fails.
 
 Example:
-  ws-pull ~/src/git/reordero ~/src/git/tabon-pos
+  ws-pull ~/src/git/app ~/src/git/api
 EOF
 }
 

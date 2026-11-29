@@ -13,6 +13,11 @@ The account is read from the active config directory (CLAUDE_CONFIG_DIR, or
 ~/.claude.json without it), so it shows the account the session really uses,
 whichever alias or tmux window started it.
 
+Account labels come from ~/.config/claude-statusline/accounts, one line per
+organization: its name as a bash glob without spaces, a label and a color
+(purple or mint). Lines starting with # are comments. An organization
+missing there is shown by its name in red.
+
 The weekly Fable limit is not in the status JSON, so it comes from the usage
 endpoint behind /usage, called with the account's OAuth token. The response is
 cached in ~/.cache/claude-statusline per config directory and refreshed in the
@@ -26,8 +31,7 @@ esac
 
 input=$(cat)
 
-# Account colors match the tmux window colors: purple for claude, mint for
-# claude-tabon.
+# Account colors match the tmux window colors.
 purple=$'\e[1;38;2;195;166;255m'
 mint=$'\e[1;38;2;153;255;228m'
 red=$'\e[1;38;2;255;128;128m'
@@ -41,13 +45,37 @@ if [[ -n ${CLAUDE_CONFIG_DIR:-} ]]; then
 fi
 
 org=$(jq -r '.oauthAccount.organizationName // empty' "$config_file" 2>/dev/null)
+accounts_file=${XDG_CONFIG_HOME:-$HOME/.config}/claude-statusline/accounts
 
-case "$org" in
-    Tabon-Reordero) account="${mint}tabon${reset}" ;;
-    *synframe*)     account="${purple}synframe${reset}" ;;
-    "")             account="${red}no account${reset}" ;;
-    *)              account="${red}${org}${reset}" ;;
-esac
+account_label() {
+    local pattern label color
+
+    if [[ -z $org ]]; then
+        printf '%sno account%s' "$red" "$reset"
+        return
+    fi
+
+    if [[ -r $accounts_file ]]; then
+        while read -r pattern label color; do
+            [[ -z $pattern || $pattern == \#* ]] && continue
+
+            # shellcheck disable=SC2053 # the pattern is a glob on purpose
+            [[ $org == $pattern ]] || continue
+
+            case "$color" in
+                purple) printf '%s%s%s' "$purple" "$label" "$reset" ;;
+                mint)   printf '%s%s%s' "$mint" "$label" "$reset" ;;
+                *)      printf '%s' "$label" ;;
+            esac
+
+            return
+        done <"$accounts_file"
+    fi
+
+    printf '%s%s%s' "$red" "$org" "$reset"
+}
+
+account=$(account_label)
 
 # Unit separator instead of tabs: read collapses consecutive tabs, which would
 # shift fields when one of them is empty.

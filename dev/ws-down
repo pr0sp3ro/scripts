@@ -20,8 +20,8 @@ ${XDG_STATE_HOME:-~/.local/state}/ws-down.log.
 A failing down sends a desktop notification.
 
 Examples:
-  ws-down automatic
-  ws-down ~/src/workspaces/automatic
+  ws-down example
+  ws-down ~/src/workspaces/example
 EOF
 }
 
