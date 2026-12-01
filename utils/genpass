@@ -2,15 +2,27 @@
 
 set -euo pipefail
 
-if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+help() {
     cat <<'EOF'
-Usage: genpass [LENGTH]
+Usage: genpass [OPTIONS] [LENGTH]
        genpass --help
 
 Generate a random password and copy it to the clipboard without printing it.
 LENGTH defaults to 24 and must be an integer from 1 to 4096.
-Uses ASCII letters, digits and punctuation, without spaces or a newline.
 Random data comes from /dev/urandom.
+
+Uses ASCII characters only, without spaces or a newline. Without set options,
+all four sets are used. With set options, only the selected sets are used.
+Short options can be combined, for example -lud. Characters are drawn
+uniformly from the selected sets, so a short password may miss one of them.
+
+Options:
+  -l, --lower    Lowercase letters a-z.
+  -u, --upper    Uppercase letters A-Z.
+  -d, --digits   Digits 0-9.
+  -s, --symbols  Punctuation such as ! # % @.
+  -a, --alnum    Letters and digits, same as -lud.
+  -h, --help     Show this help.
 
 Uses wl-copy on Wayland.
 The password remains in the clipboard until replaced and may be retained
@@ -19,15 +31,59 @@ by a clipboard manager.
 Examples:
   genpass
   genpass 32
+  genpass -a 20
+  genpass -ld 16
+  genpass --lower --symbols
 EOF
-    exit 0
-fi
+}
 
 # shellcheck disable=SC1091
 source _scripts_config
 
-[[ $# -le 1 ]] || fail "Usage: genpass [LENGTH]"
-length=${1:-24}
+length=''
+charset=''
+
+add_set() {
+    case "$1" in
+        l|lower)   charset+='[:lower:]' ;;
+        u|upper)   charset+='[:upper:]' ;;
+        d|digits)  charset+='[:digit:]' ;;
+        s|symbols) charset+='[:punct:]' ;;
+        a|alnum)   charset+='[:alnum:]' ;;
+        *) return 1 ;;
+    esac
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            help
+            exit 0
+            ;;
+        --lower|--upper|--digits|--symbols|--alnum)
+            add_set "${1#--}"
+            ;;
+        -[ludsa]*)
+            flags=${1#-}
+
+            for (( i = 0; i < ${#flags}; i++ )); do
+                add_set "${flags:i:1}" || fail "Unknown option: $1. Run genpass --help."
+            done
+            ;;
+        -*)
+            fail "Unknown option: $1. Run genpass --help."
+            ;;
+        *)
+            [[ -z $length ]] || fail "Usage: genpass [OPTIONS] [LENGTH]"
+            length=$1
+            ;;
+    esac
+
+    shift
+done
+
+length=${length:-24}
+[[ -n $charset ]] || charset='[:graph:]'
 [[ $length =~ ^[1-9][0-9]{0,3}$ ]] || fail "Length must be an integer from 1 to 4096."
 [[ $length -le 4096 ]] || fail "Length must be an integer from 1 to 4096."
 isinstalled head tr wl-copy || exit 1
@@ -36,7 +92,7 @@ password=''
 
 # Read finite chunks before filtering to avoid SIGPIPE with pipefail.
 while [[ ${#password} -lt $length ]]; do
-    chunk=$(head -c 256 /dev/urandom | LC_ALL=C tr -dc '!-~')
+    chunk=$(head -c 256 /dev/urandom | LC_ALL=C tr -dc "$charset")
     password+=$chunk
 done
 
