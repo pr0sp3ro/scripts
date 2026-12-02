@@ -9,11 +9,72 @@ Usage: claude-notify stop|notification
 Desktop notification for Claude Code hooks. Reads the hook JSON from stdin.
 stop          Claude finished its turn, low urgency.
 notification  Claude needs a permission or an answer, critical urgency.
+              From `claude agents` also when a background session finishes.
 
 Runs only inside tmux, so Claude sessions outside tmux, such as the desktop
-app with its own notifications, stay silent. The title names the tmux session
-and window, without the dirhaven hash suffix.
+app with its own notifications, stay silent. Stays silent as well while the
+pane is in view: active in its window, in a tmux client that has focus.
+
+Notifications do not expire, they stay until dismissed.
+
+The title names the tmux session, without the dirhaven hash suffix, and the
+chat. The body shows the result: line or the start of Claude's last message.
 EOF
+}
+
+# Prints the name the chat has in the agent list.
+chat_name() {
+    local transcript=$1
+
+    [[ -f $transcript ]] || return 0
+
+    grep -E '"type":"(agent-name|custom-title|ai-title)"' "$transcript" \
+        | tail -n 1 \
+        | jq -r '.agentName // .customTitle // .aiTitle // empty'
+}
+
+# Prints the last text Claude wrote in a background session from the agent list.
+agent_last_text() {
+    local name=$1 config=${CLAUDE_CONFIG_DIR:-$HOME/.claude} session_id transcript
+
+    session_id=$(
+        claude agents --json --all 2>/dev/null \
+            | jq -r --arg name "$name" '[.[] | select(.name == $name)] | max_by(.startedAt) | .sessionId // empty'
+    )
+    [[ -n $session_id ]] || return 0
+
+    for transcript in "$config"/projects/*/"$session_id".jsonl; do
+        [[ -f $transcript ]] || continue
+
+        grep '"type":"assistant"' "$transcript" \
+            | tail -n 50 \
+            | jq -rs '[.[] | .message.content | arrays | .[] | select(.type == "text") | .text] | last // empty'
+        return 0
+    done
+}
+
+# Prints one escaped line for the body: the result: line if there is one,
+# otherwise the start of the text.
+summarize() {
+    local text=$1 result
+
+    result=$(grep -E '^result:' <<<"$text" | tail -n 1)
+
+    if [[ -n $result ]]; then
+        text=${result#result:}
+    fi
+
+    text=$(tr -s '[:space:]' ' ' <<<"$text")
+    text=${text# }
+    text=${text% }
+    text=${text:0:300}
+
+    # mako renders the body as Pango markup.
+    text=${text//&/&amp;}
+    text=${text//</&lt;}
+    text=${text//>/&gt;}
+
+    printf '%s' "$text"
 }
 
 event=${1:-}
@@ -26,8 +87,19 @@ esac
 [[ -n ${TMUX_PANE:-} ]] || exit 0
 
 input=$(cat)
-session=$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null) || exit 0
-window=$(tmux display-message -p -t "$TMUX_PANE" '#W' 2>/dev/null) || exit 0
+
+pane=$(tmux display-message -p -t "$TMUX_PANE" $'#{session_id}\t#S\t#W\t#{pane_active}#{window_active}' 2>/dev/null) || exit 0
+IFS=$'\t' read -r session_id session window active <<<"$pane"
+
+# What happens in a pane in view needs no notification. This also covers
+# `claude agents` reporting the session just left with the left arrow.
+if [[ $active == 11 ]]; then
+    clients=$(tmux list-clients -t "$session_id" -F '#{client_flags}' 2>/dev/null)
+
+    if [[ $clients == *focused* ]]; then
+        exit 0
+    fi
+fi
 
 # dirhaven sessions are named <dir>-<16 hex>; the hash only adds noise here.
 if [[ $session =~ ^(.+)-[0-9a-f]{16}$ ]]; then
@@ -35,9 +107,41 @@ if [[ $session =~ ^(.+)-[0-9a-f]{16}$ ]]; then
 fi
 
 if [[ $event == stop ]]; then
-    notify-send -u low -a claude "Claude: $session:$window" "Finished, waiting for you."
-    exit 0
+    chat=$(chat_name "$(jq -r '.transcript_path // empty' <<<"$input")")
+    body=$(summarize "$(jq -r '.last_assistant_message // empty' <<<"$input")")
+    urgency=low
+else
+    type=$(jq -r '.notification_type // empty' <<<"$input")
+    message=$(jq -r '.message // "Needs your attention."' <<<"$input")
+    chat=
+    urgency=critical
+
+    # `claude agents` reports background sessions in its own hook, as
+    # "<name> finished|failed" or "<name> needs your input: <question>".
+    if [[ $type == agent_completed && $message =~ ^(.+)\ (finished|failed)$ ]]; then
+        chat=${BASH_REMATCH[1]}
+        outcome=${BASH_REMATCH[2]}
+        body=$(summarize "$(agent_last_text "$chat")")
+
+        if [[ $outcome == failed ]]; then
+            body="Failed.${body:+ $body}"
+        fi
+
+        urgency=low
+    elif [[ $type == agent_needs_input && $message =~ ^(.+)\ needs\ your\ input(:\ (.*))?$ ]]; then
+        chat=${BASH_REMATCH[1]}
+        body=$(summarize "Needs your input. ${BASH_REMATCH[3]}")
+    else
+        chat=$(chat_name "$(jq -r '.transcript_path // empty' <<<"$input")")
+        body=$(summarize "$message")
+    fi
 fi
 
-message=$(jq -r '.message // "Needs your attention."' <<<"$input")
-notify-send -u critical -a claude "Claude: $session:$window" "$message"
+if [[ -n $chat ]]; then
+    title="$session: $chat"
+else
+    title="Claude: $session:$window"
+fi
+
+# No expiry: the notification waits until dismissed, e.g. with makoctl dismiss.
+notify-send -u "$urgency" -t 0 -a claude "$title" "${body:-Finished, waiting for you.}"
