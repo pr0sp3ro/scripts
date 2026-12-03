@@ -14,7 +14,7 @@ HELP
         ;;
 esac
 
-entry=$(efibootmgr | /usr/bin/grep -m1 'Windows Boot Manager' | /usr/bin/sed -E 's/^Boot([0-9A-F]{4}).*/\1/')
+entry=$(efibootmgr | /usr/bin/grep -m1 'Windows Boot Manager' | /usr/bin/sed -E 's/^Boot([0-9A-F]{4}).*/\1/') || true
 
 if [[ -z "$entry" ]]; then
     echo "reboot-windows: no 'Windows Boot Manager' entry in efibootmgr" >&2
