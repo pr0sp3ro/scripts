@@ -7,7 +7,8 @@ help() {
 Usage: claude-statusline
 
 Status line for Claude Code. Reads the status JSON from stdin and prints one
-line: account, model, effort, context use, plan limits and git branch.
+line: account, model, effort, context use, plan limits with the time the
+5-hour and 7-day windows reset, and git branch.
 
 The account is read from the active config directory (CLAUDE_CONFIG_DIR, or
 ~/.claude.json without it), so it shows the account the session really uses,
@@ -79,15 +80,18 @@ account=$(account_label)
 
 # Unit separator instead of tabs: read collapses consecutive tabs, which would
 # shift fields when one of them is empty.
-IFS=$'\x1f' read -r model effort context five_hour seven_day dir < <(
+IFS=$'\x1f' read -r model effort context five_hour five_hour_reset seven_day seven_day_reset dir < <(
     jq -r '
         def pct: if . == null then "" else (round | tostring) end;
+        def epoch: if type == "number" then (floor | tostring) else "" end;
         [
             .model.display_name // "",
             .effort.level // "",
             (.context_window.used_percentage | pct),
             (.rate_limits.five_hour.used_percentage | pct),
+            (.rate_limits.five_hour.resets_at | epoch),
             (.rate_limits.seven_day.used_percentage | pct),
+            (.rate_limits.seven_day.resets_at | epoch),
             .workspace.current_dir // .cwd // ""
         ] | join("\u001f")
     ' <<<"$input"
@@ -163,7 +167,23 @@ parts=("$account")
 [[ -n $model ]] && parts+=("$model")
 [[ -n $effort ]] && parts+=("$effort")
 
-for part in "$(percent ctx "$context")" "$(percent 5h "$five_hour")" "$(percent 7d "$seven_day")" "$(percent fable "$fable")"; do
+with_reset() {
+    local part=$1 epoch=$2 format=$3 time
+
+    if [[ -n $part && -n $epoch ]]; then
+        printf -v time "%($format)T" "$epoch"
+        part+=" → $time"
+    fi
+
+    printf '%s' "$part"
+}
+
+five_hour_part=$(with_reset "$(percent 5h "$five_hour")" "$five_hour_reset" '%H:%M')
+
+# The weekly window can reset on another day, so it also shows the weekday.
+seven_day_part=$(with_reset "$(percent 7d "$seven_day")" "$seven_day_reset" '%a %H:%M')
+
+for part in "$(percent ctx "$context")" "$five_hour_part" "$seven_day_part" "$(percent fable "$fable")"; do
     [[ -n $part ]] && parts+=("$part")
 done
 
