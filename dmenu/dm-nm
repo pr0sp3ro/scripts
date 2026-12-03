@@ -524,12 +524,13 @@ def combine_actions(eths, aps, vpns, wgs, gsms, wwan, others, saved):
 def get_selection(all_actions):
     """Spawn dmenu for selection and execute the associated action."""
     rofi_highlight = CONF.getboolean('dmenu', 'rofi_highlight', fallback=False)
+    active_prefix = CONF.get('dmenu', 'active_chars', fallback='==') + ' '
     inp = []
 
     if rofi_highlight is True:
         inp = [str(action) for action in all_actions]
     else:
-        inp = [('** ' if action.is_active else '   ') + str(action)
+        inp = [(active_prefix if action.is_active else ' ' * len(active_prefix)) + str(action)
                for action in all_actions]
     active_lines = [index for index, action in enumerate(all_actions)
                     if action.is_active]
@@ -549,7 +550,7 @@ def get_selection(all_actions):
         action = [i for i in all_actions
                   if ((str(i).strip() == str(sel.strip())
                        and not i.is_active) or
-                      ('== ' + str(i) == str(sel.rstrip('\n'))
+                      (active_prefix + str(i) == str(sel.rstrip('\n'))
                        and i.is_active))]
     else:
         action = [i for i in all_actions if str(i).strip() == sel.strip()]
@@ -824,8 +825,8 @@ def notify(message, details=None, urgency="normal"):
     """Use notify-send if available for notifications
 
     """
-    delay = CONF.getint('nmdm', 'rescan_delay', fallback=5)
-    args = ["-u", urgency, "-t", str(delay * 1000), message]
+    timeout = CONF.getint('nmdm', 'notification_timeout', fallback=5)
+    args = ["-u", urgency, "-t", str(timeout * 1000), message]
     if details is not None:
         args.append(details)
     if is_installed("notify-send"):
@@ -894,6 +895,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as err:  # pylint: disable=broad-except
+        # Started from a key binding without a terminal, so show the error.
+        notify("dm-nm failed", str(err), urgency="critical")
+        raise
 
 # vim: set et ts=4 sw=4 :
