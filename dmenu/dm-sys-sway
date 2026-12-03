@@ -9,13 +9,14 @@ ISINSTALLED="$SCRIPTS_DIR/shared/isinstalled"
 "$ISINSTALLED" mnu
 
 choice="$(
-    printf "lock\nexit sway\nreboot\npoweroff" | $DMENU -i -p "sway system"
+    printf "lock\nexit sway\nreboot\npoweroff\nreboot windows" | $DMENU -i -p "sway system"
 )"
 
 case "$choice" in
     "lock")
-        "$ISINSTALLED" swaylock
-        exec swaylock -f -c 000000
+        "$ISINSTALLED" loginctl
+        # swayidle runs the locker on this signal, so the locker is configured only in sway.
+        loginctl lock-session
         ;;
     "exit sway")
         "$ISINSTALLED" swaymsg
@@ -27,7 +28,12 @@ case "$choice" in
         ;;
     "poweroff")
         "$ISINSTALLED" systemctl
-        systemctl poweroff -i --output=verbose
+        systemctl poweroff -i
+        ;;
+    "reboot windows")
+        "$ISINSTALLED" alacritty reboot-windows
+        # reboot-windows asks for the sudo password, so it needs a terminal.
+        exec alacritty --hold -e reboot-windows
         ;;
     *)
         exit 1
