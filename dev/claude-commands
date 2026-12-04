@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+help() {
+    cat <<'EOF'
+Usage: claude-commands [-n LINES] [DIR]
+       claude-commands log
+
+Live view of the shell commands Claude Code runs, newest at the bottom.
+
+DIR       show only sessions started in DIR or below it, e.g. `.` for the
+          current directory. A session stays matched after it cd's elsewhere.
+-n LINES  how many earlier commands to show first, default 20.
+log       append the command from the hook JSON on stdin to the log.
+
+The log is filled by a PreToolUse hook with the Bash matcher in Claude Code's
+settings.json that runs `claude-commands log`. A command is logged before it
+runs, so commands waiting for approval or denied later show up too. Output
+and exit codes are not logged. The log is kept in $XDG_RUNTIME_DIR, so it
+starts empty after every login.
+EOF
+}
+
+# Commands can contain secrets: the runtime dir lives in memory and is cleared
+# on logout, and the umask keeps the file private if it falls back to /tmp.
+umask 077
+log_file="${XDG_RUNTIME_DIR:-/tmp}/claude-commands.jsonl"
+
+log() {
+    mkdir -p "$(dirname "$log_file")"
+
+    # CLAUDE_PROJECT_DIR is where the session started, cwd follows its cd's.
+    jq -c '{
+        ts: (now | strflocaltime("%Y-%m-%d %H:%M:%S")),
+        session: .session_id[0:8],
+        project: $ENV.CLAUDE_PROJECT_DIR,
+        cwd,
+        desc: .tool_input.description,
+        cmd: .tool_input.command
+    }' >>"$log_file"
+}
+
+# fromjson? skips a line that is not valid JSON instead of stopping the view.
+# shellcheck disable=SC2016 # $dir is a jq variable
+matching='fromjson? | select($dir == "" or .project == $dir or ((.project // "") | startswith($dir + "/")))'
+
+view() {
+    local lines=$1 dir=$2
+
+    touch "$log_file"
+
+    # The earlier commands are filtered before counting, so a quiet DIR still
+    # shows LINES of its own. Then new lines are followed as they come.
+    {
+        jq -R -c --arg dir "$dir" "$matching" "$log_file" | tail -n "$lines"
+        tail -n 0 -F "$log_file" 2>/dev/null
+    } | jq -R -r --unbuffered --arg dir "$dir" --arg home "$HOME" "$matching"'
+        | "\u001b[2m\(.ts[11:]) [\(.session)] \(.cwd | sub("^" + $home; "~"))\(if .desc then " · " + .desc else "" end)\u001b[0m",
+          "  \(.cmd | gsub("\n"; "\n  "))",
+          ""
+    '
+}
+
+if [[ ${1:-} == log ]]; then
+    log
+    exit 0
+fi
+
+lines=20
+dir=
+
+while (($#)); do
+    case $1 in
+        -n)
+            lines=${2:?-n needs a number of lines}
+            shift 2
+            ;;
+        -h | --help)
+            help
+            exit 0
+            ;;
+        -*)
+            help >&2
+            exit 1
+            ;;
+        *)
+            dir=$(realpath -e -- "$1")
+            shift
+            ;;
+    esac
+done
+
+view "$lines" "$dir"
